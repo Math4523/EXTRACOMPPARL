@@ -1,0 +1,321 @@
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class SortingPerformance {
+
+    // --- Quick Sort Implementations ---
+    public static int[] serialQuickSort(int[] arr) {
+        if (arr.length <= 1) return arr;
+        int pivot = arr[arr.length / 2];
+
+        // Usando Streams para imitar as list comprehensions do Python
+        int[] left = Arrays.stream(arr).filter(x -> x < pivot).toArray();
+        int[] middle = Arrays.stream(arr).filter(x -> x == pivot).toArray();
+        int[] right = Arrays.stream(arr).filter(x -> x > pivot).toArray();
+
+        int[] sortedLeft = serialQuickSort(left);
+        int[] sortedRight = serialQuickSort(right);
+
+        return concatenateArrays(sortedLeft, middle, sortedRight);
+    }
+
+    public static int[] parallelQuickSortRecursive(int[] arr, ExecutorService executor) throws Exception {
+        if (arr.length <= 1) return arr;
+        int pivot = arr[arr.length / 2];
+
+        int[] left = Arrays.stream(arr).filter(x -> x < pivot).toArray();
+        int[] middle = Arrays.stream(arr).filter(x -> x == pivot).toArray();
+        int[] right = Arrays.stream(arr).filter(x -> x > pivot).toArray();
+
+        Future<int[]> futureLeft = executor.submit(() -> parallelQuickSortRecursive(left, executor));
+        Future<int[]> futureRight = executor.submit(() -> parallelQuickSortRecursive(right, executor));
+
+        int[] sortedLeft = futureLeft.get();
+        int[] sortedRight = futureRight.get();
+
+        return concatenateArrays(sortedLeft, middle, sortedRight);
+    }
+
+    public static int[] parallelQuickSort(int[] arr, int numThreads) throws Exception {
+        // newWorkStealingPool é a melhor escolha em Java para evitar deadlocks em recursão paralela
+        ExecutorService executor = Executors.newWorkStealingPool(numThreads);
+        try {
+            return parallelQuickSortRecursive(arr, executor);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    // --- Merge Sort Implementations ---
+    public static int[] serialMergeSort(int[] arr) {
+        if (arr.length <= 1) return arr;
+        int mid = arr.length / 2;
+        int[] leftHalf = Arrays.copyOfRange(arr, 0, mid);
+        int[] rightHalf = Arrays.copyOfRange(arr, mid, arr.length);
+
+        serialMergeSort(leftHalf);
+        serialMergeSort(rightHalf);
+
+        mergeArrays(arr, leftHalf, rightHalf);
+        return arr;
+    }
+
+    public static int[] parallelMergeSortRecursive(int[] arr, ExecutorService executor) throws Exception {
+        if (arr.length <= 1) return arr;
+        int mid = arr.length / 2;
+        int[] leftHalf = Arrays.copyOfRange(arr, 0, mid);
+        int[] rightHalf = Arrays.copyOfRange(arr, mid, arr.length);
+
+        Future<int[]> futureLeft = executor.submit(() -> parallelMergeSortRecursive(leftHalf, executor));
+        Future<int[]> futureRight = executor.submit(() -> parallelMergeSortRecursive(rightHalf, executor));
+
+        int[] sortedLeft = futureLeft.get();
+        int[] sortedRight = futureRight.get();
+
+        int[] mergedArr = new int[arr.length];
+        mergeArrays(mergedArr, sortedLeft, sortedRight);
+        return mergedArr;
+    }
+
+    public static int[] parallelMergeSort(int[] arr, int numThreads) throws Exception {
+        ExecutorService executor = Executors.newWorkStealingPool(numThreads);
+        try {
+            return parallelMergeSortRecursive(arr, executor);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    // --- Insertion Sort Implementations ---
+    public static int[] serialInsertionSort(int[] arr) {
+        for (int i = 1; i < arr.length; i++) {
+            int key = arr[i];
+            int j = i - 1;
+            while (j >= 0 && key < arr[j]) {
+                arr[j + 1] = arr[j];
+                j--;
+            }
+            arr[j + 1] = key;
+        }
+        return arr;
+    }
+
+    public static int[] parallelInsertionSortChunks(int[] arr, int chunkSize, ExecutorService executor) throws Exception {
+        if (arr.length <= chunkSize) return serialInsertionSort(arr);
+
+        List<Future<int[]>> futures = new ArrayList<>();
+        for (int i = 0; i < arr.length; i += chunkSize) {
+            int end = Math.min(i + chunkSize, arr.length);
+            int[] chunk = Arrays.copyOfRange(arr, i, end);
+            futures.add(executor.submit(() -> serialInsertionSort(chunk)));
+        }
+
+        int[] mergedList = new int[arr.length];
+        int index = 0;
+        for (Future<int[]> future : futures) {
+            int[] chunk = future.get();
+            System.arraycopy(chunk, 0, mergedList, index, chunk.length);
+            index += chunk.length;
+        }
+
+        return serialInsertionSort(mergedList);
+    }
+
+    public static int[] parallelInsertionSort(int[] arr, int numThreads) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(numThreads);
+        try {
+            return parallelInsertionSortChunks(arr, 50, executor);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    // --- Selection Sort Implementations ---
+    public static int[] serialSelectionSort(int[] arr) {
+        int n = arr.length;
+        for (int i = 0; i < n; i++) {
+            int minIdx = i;
+            for (int j = i + 1; j < n; j++) {
+                if (arr[j] < arr[minIdx]) minIdx = j;
+            }
+            int temp = arr[i];
+            arr[i] = arr[minIdx];
+            arr[minIdx] = temp;
+        }
+        return arr;
+    }
+
+    public static int findMinIndexInChunk(int[] arr, int startIdx, int endIdx) {
+        if (startIdx >= endIdx) return startIdx;
+        int minVal = arr[startIdx];
+        int minIdx = startIdx;
+        for (int i = startIdx + 1; i < endIdx; i++) {
+            if (arr[i] < minVal) {
+                minVal = arr[i];
+                minIdx = i;
+            }
+        }
+        return minIdx;
+    }
+
+    public static int[] parallelSelectionSort(int[] arr, int numWorkers) throws Exception {
+        int n = arr.length;
+        if (n <= 1) return arr;
+        int[] tempArr = Arrays.copyOf(arr, n);
+
+        ExecutorService executor = Executors.newFixedThreadPool(numWorkers);
+        try {
+            for (int i = 0; i < n; i++) {
+                int chunkSize = Math.max(1, (n - i) / numWorkers);
+                List<Future<Integer>> futures = new ArrayList<>();
+
+                for (int k = 0; k < n - i; k += chunkSize) {
+                    int startChunkIdx = i + k;
+                    int endChunkIdx = Math.min(i + k + chunkSize, n);
+                    if (startChunkIdx < endChunkIdx) {
+                        futures.add(executor.submit(() -> findMinIndexInChunk(tempArr, startChunkIdx, endChunkIdx)));
+                    }
+                }
+
+                if (!futures.isEmpty()) {
+                    int overallMinIdx = futures.get(0).get();
+                    for (int f = 1; f < futures.size(); f++) {
+                        int resIdx = futures.get(f).get();
+                        if (tempArr[resIdx] < tempArr[overallMinIdx]) overallMinIdx = resIdx;
+                    }
+                    int temp = tempArr[i];
+                    tempArr[i] = tempArr[overallMinIdx];
+                    tempArr[overallMinIdx] = temp;
+                }
+            }
+        } finally {
+            executor.shutdown();
+        }
+        return tempArr;
+    }
+
+    // --- Helper Methods ---
+    private static int[] concatenateArrays(int[] a, int[] b, int[] c) {
+        int[] result = new int[a.length + b.length + c.length];
+        System.arraycopy(a, 0, result, 0, a.length);
+        System.arraycopy(b, 0, result, a.length, b.length);
+        System.arraycopy(c, 0, result, a.length + b.length, c.length);
+        return result;
+    }
+
+    private static void mergeArrays(int[] dest, int[] left, int[] right) {
+        int i = 0, j = 0, k = 0;
+        while (i < left.length && j < right.length) {
+            if (left[i] < right[j]) dest[k++] = left[i++];
+            else dest[k++] = right[j++];
+        }
+        while (i < left.length) dest[k++] = left[i++];
+        while (j < right.length) dest[k++] = right[j++];
+    }
+
+    // --- Interface for Benchmarking ---
+    @FunctionalInterface
+    interface SortingAlgorithm {
+        int[] sort(int[] arr, int threads) throws Exception;
+    }
+
+    static class BenchmarkResult {
+        String algorithm;
+        String type;
+        int listSize;
+        int threads;
+        int sample;
+        double timeSeconds;
+
+        public BenchmarkResult(String algo, String type, int size, int threads, int sample, double time) {
+            this.algorithm = algo; this.type = type; this.listSize = size;
+            this.threads = threads; this.sample = sample; this.timeSeconds = time;
+        }
+    }
+
+    // --- Performance Analysis and Benchmarking ---
+    public static void main(String[] args) {
+        Map<String, SortingAlgorithm> algorithms = new LinkedHashMap<>();
+        algorithms.put("Serial Quick Sort", (arr, t) -> serialQuickSort(arr));
+        algorithms.put("Parallel Quick Sort", SortingPerformance::parallelQuickSort);
+        algorithms.put("Serial Merge Sort", (arr, t) -> serialMergeSort(arr));
+        algorithms.put("Parallel Merge Sort", SortingPerformance::parallelMergeSort);
+        algorithms.put("Serial Insertion Sort", (arr, t) -> serialInsertionSort(arr));
+        algorithms.put("Parallel Insertion Sort", SortingPerformance::parallelInsertionSort);
+        algorithms.put("Serial Selection Sort", (arr, t) -> serialSelectionSort(arr));
+        algorithms.put("Parallel Selection Sort", SortingPerformance::parallelSelectionSort);
+
+        int[] listSizes = {100, 500, 1000, 5000, 10000};
+        int[] threadCounts = {1, 2, 4, 8};
+        int numSamples = 5;
+
+        List<BenchmarkResult> results = new ArrayList<>();
+        Random random = new Random();
+
+        System.out.println("Starting performance analysis...");
+
+        for (Map.Entry<String, SortingAlgorithm> entry : algorithms.entrySet()) {
+            String name = entry.getKey();
+            SortingAlgorithm algorithm = entry.getValue();
+            System.out.println("Benchmarking " + name + "...");
+            boolean isParallel = name.contains("Parallel");
+
+            for (int size : listSizes) {
+                int[] originalList = new int[size];
+                for (int i = 0; i < size; i++) {
+                    originalList[i] = random.nextInt(size * 10 + 1);
+                }
+
+                int[] threadsToTest = isParallel ? threadCounts : new int[]{1};
+
+                for (int numThreads : threadsToTest) {
+                    for (int sampleIdx = 0; sampleIdx < numSamples; sampleIdx++) {
+                        int[] listCopy = Arrays.copyOf(originalList, originalList.length);
+
+                        long startTime = System.nanoTime();
+                        try {
+                            algorithm.sort(listCopy, numThreads);
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                        }
+                        long endTime = System.nanoTime();
+
+                        double duration = (endTime - startTime) / 1_000_000_000.0; // Converte nanosegundos para segundos
+
+                        results.add(new BenchmarkResult(
+                                name, isParallel ? "Parallel" : "Serial",
+                                size, isParallel ? numThreads : 1,
+                                sampleIdx + 1, duration
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Exportação substituindo o Pandas (CSV output)
+        String outputCsvPath = "sorting_performance_results.csv";
+        try (PrintWriter writer = new PrintWriter(new FileWriter(outputCsvPath))) {
+            writer.println("Algorithm,Type,List Size,Threads,Sample,Time (s)");
+            for (BenchmarkResult r : results) {
+                writer.printf(Locale.US, "%s,%s,%d,%d,%d,%.6f%n",
+                        r.algorithm, r.type, r.listSize, r.threads, r.sample, r.timeSeconds);
+            }
+            System.out.println("Performance analysis complete. Results saved to " + outputCsvPath);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+
+        // Mimic display(df_results.head())
+        System.out.println("\n--- Data Preview (head) ---");
+        System.out.printf("%-25s | %-10s | %-10s | %-8s | %-6s | %-10s%n",
+                          "Algorithm", "Type", "List Size", "Threads", "Sample", "Time (s)");
+        for (int i = 0; i < Math.min(5, results.size()); i++) {
+            BenchmarkResult r = results.get(i);
+            System.out.printf(Locale.US, "%-25s | %-10s | %-10d | %-8d | %-6d | %.6f%n",
+                    r.algorithm, r.type, r.listSize, r.threads, r.sample, r.timeSeconds);
+        }
+    }
+}
